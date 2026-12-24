@@ -794,6 +794,18 @@ header,.card,.ticker-wrap,.bulletin-body{background:#131f2e}
 a,.source-link{color:#97d4ff}button{cursor:pointer}
 #alertMap{background:#182938}.critical-wrap{background:#391922}.ticker-wrap,.critical-wrap{scrollbar-width:thin}
 @media(max-width:1024px){.scope{min-height:220px}}
+
+/* Weather alert ticker: preserve existing weather row. */
+.wx{flex-wrap:nowrap;position:relative;z-index:900;min-width:0}
+#obs{flex:0 0 auto;max-width:45%;overflow-wrap:anywhere}
+#warnings{flex:1;min-width:0;position:relative;color:#ffd584}
+#wxViewport{overflow:hidden;white-space:nowrap;line-height:24px;cursor:help}
+#wxTrack{display:inline-block;width:max-content;animation:wxScroll var(--wx-duration,60s) linear infinite}
+@keyframes wxScroll{from{transform:translateX(var(--wx-start,0px))}to{transform:translateX(-100%)}}
+#warnings:hover #wxTrack,#warnings:focus-within #wxTrack{animation-play-state:paused}
+#wxDetails{display:none;position:absolute;top:100%;right:0;width:min(850px,90vw);max-height:65vh;overflow:auto;background:#192b40;color:#ecf3fd;border:1px solid #ffd584;border-radius:6px;padding:14px;box-shadow:0 8px 24px #0009;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5}
+#warnings:hover #wxDetails:not([hidden]),#warnings:focus-within #wxDetails:not([hidden]){display:block}
+@media(prefers-reduced-motion:reduce){#wxTrack{animation:none}#wxViewport{overflow-x:auto}}
 </style>
 </head>
 <body>
@@ -1145,6 +1157,22 @@ async function loadRadar(id,site){
  }finally{radarBusy.delete(id);}
 }
 function refreshRadar(){loadRadar('local','KOKX');loadRadar('region','NORTHEAST');}
+let wxSignature=null;
+function renderWeatherAlerts(alerts){
+ const dest=$('warnings');
+ const messages=alerts.map(p=>[p.event,p.headline,p.areaDesc,p.description,p.instruction].filter(Boolean).join('\n\n'));
+ const signature=JSON.stringify(messages);
+ if(signature===wxSignature)return;
+ wxSignature=signature;
+ dest.replaceChildren();
+ if(!messages.length){dest.textContent='No active Nassau NWS alerts';return;}
+ const viewport=document.createElement('div');viewport.id='wxViewport';viewport.tabIndex=0;viewport.setAttribute('aria-label','Weather alerts: hover or focus to read full text');
+ const track=document.createElement('span');track.id='wxTrack';track.textContent=messages.map(m=>m.replace(/\s+/g,' ').trim()).join('     •••     ');
+ const details=document.createElement('div');details.id='wxDetails';details.tabIndex=0;details.textContent=messages.join('\n\n━━━━━━━━━━━━━━━━━━━━\n\n');
+ viewport.append(track);dest.append(viewport,details);
+ const size=()=>{track.style.setProperty('--wx-start',viewport.clientWidth+'px');track.style.setProperty('--wx-duration',Math.max(15,(viewport.clientWidth+track.scrollWidth)/65)+'s');};
+ size();requestAnimationFrame(size);
+}
 const pendingWeather=new Set();
 async function weather(id,path){
  if(pendingWeather.has(id))return;
@@ -1162,17 +1190,10 @@ async function weather(id,path){
    dest.textContent=['KFRG '+fmtTime(t)+' ET'+(Date.now()-t>5400000?' (stale)':''),temp==null?'':temp+'°F',p.textDescription,wind==null?'':'Wind '+wind+' mph',gust==null?'':'Gust '+gust+' mph'].filter(Boolean).join('  •  ');
   }else{
    if(!Array.isArray(data.features))throw Error();
-   dest.replaceChildren();
-   for(const f of data.features){
-    const p=f.properties;
-    if(Date.parse(p.expires)<=Date.now()||p.status!=='Actual')continue;
-    const link=document.createElement('a');link.textContent=p.event;link.title=p.headline;link.href='https://www.weather.gov/okx/';link.target='_blank';link.rel='noopener';
-    link.onclick=e=>{e.preventDefault();alert([p.headline,p.areaDesc,p.description,p.instruction].filter(Boolean).join('\n\n'));};dest.append(link);
-   }
-   if(!dest.firstChild)dest.textContent='No active Nassau NWS alerts';
-   dest.append(' • Checked '+fmtTime(Date.now())+' ET');
+   const alerts=data.features.map(f=>f.properties).filter(p=>p&&Date.parse(p.expires)>Date.now()&&p.status==='Actual');
+   renderWeatherAlerts(alerts);
   }
- }catch{dest.textContent=id==='obs'?'KFRG observations unavailable':'NWS alerts unavailable';}
+ }catch{if(id==='warnings')wxSignature=null;dest.textContent=id==='obs'?'KFRG observations unavailable':'NWS alerts unavailable';}
  finally{clearTimeout(timer);pendingWeather.delete(id);}
 }
 function weatherNow(){weather('obs','stations/KFRG/observations/latest');weather('warnings','alerts/active?zone=NYZ177,NYZ179');}
